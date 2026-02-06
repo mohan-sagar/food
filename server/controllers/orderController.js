@@ -2,9 +2,7 @@ const userModel = require('../models/userModel');
 const orderModel = require('../models/orderModel');
 require('dotenv').config();
 
-// const Stripe = require('stripe');
-// const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
-
+// Get all orders (for admin)
 const getOrders = async (req, res) => {
     try{
         const orders = await orderModel.find({});
@@ -15,94 +13,125 @@ const getOrders = async (req, res) => {
     }
 }
 
-// Place the order
-// const placeOrder = async (req, res) => {
+// Place the order without payment gateway
+const placeOrder = async (req, res) => {
+    try{
+        const { userId, items, amount, address, paymentMethod } = req.body;
 
-//     const frontend_url = process.env.FRONTEND_URL
+        // Validate required fields
+        if (!userId || !items || !amount || !address) {
+            return res.json({
+                success: false, 
+                message: "Missing required fields"
+            });
+        }
 
-//     try{
-//         const newOrder = new orderModel({
-//             userId: req.body.userId,
-//             items: req.body.items,
-//             amount: req.body.amount,
-//             address: req.body.address
-//         })
+        // Validate items array
+        if (!Array.isArray(items) || items.length === 0) {
+            return res.json({
+                success: false, 
+                message: "Cart is empty"
+            });
+        }
+
+        // Create new order
+        const newOrder = new orderModel({
+            userId: userId,
+            items: items,
+            amount: amount,
+            address: address,
+            payment: paymentMethod === 'cod' ? false : true, // COD = false, Online = true
+            status: "Food Processing",
+            date: new Date()
+        });
         
-//         await newOrder.save();
-//         await userModel.findByIdAndUpdate(req.body.userId, {cartData:{}});
+        // Save order to database
+        await newOrder.save();
+        
+        // Clear user's cart after successful order
+        await userModel.findByIdAndUpdate(userId, {cartData: {}});
 
-//         const line_items = req.body.items.map((item) => ({
-//             price_data : {
-//                 currency : "inr",
-//                 product_data: {
-//                     name: item.title,
-//                 },
-//                 unit_amount : item.discount.is_discounted ? (item.price - Math.round(item.price / item.discount.discount_percentage)) * 100 : item.price * 100,
-//             },
-//             quantity : item.quantity
-//         }))
+        return res.json({
+            success: true, 
+            message: "Order placed successfully!",
+            orderId: newOrder._id
+        });
 
-//         line_items.push({
-//             price_data : {
-//                 currency : "inr",
-//                 product_data : {
-//                     name : "Delivery Charges"
-//                 },
-//                 unit_amount : 50 * 100,
-//             },
-//             quantity : 1
-//         })
+    } catch(err) {
+        console.log(err);
+        return res.json({
+            success: false, 
+            message: "Error placing order"
+        });
+    }
+}
 
-//         // const session = await stripe.checkout.sessions.create({
-//         //     payment_method_types: ['card'],
-//         //     line_items : line_items,
-//         //     mode : "payment",
-//         //     success_url : `${frontend_url}/cart/order/verify?success=true&orderId=${newOrder._id}`,
-//         //     cancel_url : `${frontend_url}/cart/order/verify?success=false&orderId=${newOrder._id}`,
-//         // })
+// Verify/Confirm the order (can be used for payment confirmation if needed later)
+const verifyOrder = async (req, res) => {
+    const { orderId, paymentStatus } = req.body;
+    
+    try{
+        if (!orderId) {
+            return res.json({
+                success: false, 
+                message: "Order ID is required"
+            });
+        }
 
-//         res.json({success:true, session_url: session.url});
+        // Check if order exists
+        const order = await orderModel.findById(orderId);
+        if (!order) {
+            return res.json({
+                success: false, 
+                message: "Order not found"
+            });
+        }
 
-//     } catch(err) {
-//         console.log(err);
-//         return res.json({success:false, message:"Error"});
-//     }
-// }
+        // Update payment status
+        await orderModel.findByIdAndUpdate(orderId, {
+            payment: paymentStatus === true || paymentStatus === 'true'
+        });
+        
+        return res.json({
+            success: true, 
+            message: paymentStatus ? "Payment confirmed" : "Payment pending"
+        });
+        
+    } catch (err) {
+        console.log(err);
+        return res.json({
+            success: false, 
+            message: "Error verifying order"
+        });
+    }
+}
 
-// verify the order payment
-// const verifyOrder = async (req,res) => {
-//     const { success, orderId } = req.body;
-//     try{
-//         if(success == "true"){
-//             await orderModel.findByIdAndUpdate(orderId, {payment:true});
-//             return res.json({success:true, message:"Paid"});
-//         }
-//         else{
-//             await orderModel.findByIdAndUpdate(orderId, {payment:false})
-//             return res.json({success:false, message:"Not paid"})
-//         }
-//     } catch (err) {
-//         console.log(err);
-//         return res.json({success:false, message:"Error"});
-//     }
-// }
-
-// get Users Order for frontend
+// Get user's orders for frontend
 const getUserOrders = async (req, res) => {
     try{
-        const orders = await orderModel.find({userId:req.body.userId});
-        return res.json({success:true,data:orders});
+        const orders = await orderModel.find({userId: req.body.userId});
+        return res.json({success:true, data:orders});
     } catch(err) {
         console.log(err);
         return res.json({success:false, message: "Error"});
     }
 }
 
+// Update order status (for admin)
 const statusUpdate = async (req, res) => {
     const { status, orderId } = req.body;
 
     try{
-        await orderModel.findByIdAndUpdate(orderId, {status:status});
+        // Validate inputs
+        if (!status || !orderId) {
+            return res.json({
+                success: false, 
+                message: "Status and Order ID are required"
+            });
+        }
+
+        // Update order status
+        await orderModel.findByIdAndUpdate(orderId, {status: status});
         return res.json({success:true, message:"Status Updated"});
     } catch(err) {
         console.log(err);
@@ -112,8 +141,8 @@ const statusUpdate = async (req, res) => {
 
 module.exports = {
     getOrders,
-    // placeOrder,
-    // verifyOrder,
+    placeOrder,
+    verifyOrder,
     getUserOrders,
     statusUpdate,
 }
